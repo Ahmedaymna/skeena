@@ -1,8 +1,23 @@
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
 import '../services/prayer_service.dart';
 import '../widgets/glass_card.dart';
 import '../theme/app_theme.dart';
+
+class CityOption {
+  final String name;
+  final double lat, lng, tz;
+  const CityOption(this.name, this.lat, this.lng, this.tz);
+}
+
+const List<CityOption> kCities = [
+  CityOption('القاهرة', 30.0444, 31.2357, 2),
+  CityOption('الإسكندرية', 31.2001, 29.9187, 2),
+  CityOption('مكة المكرمة', 21.3891, 39.8579, 3),
+  CityOption('المدينة المنورة', 24.5247, 39.5692, 3),
+  CityOption('الرياض', 24.7136, 46.6753, 3),
+  CityOption('دبي', 25.2048, 55.2708, 4),
+  CityOption('عمّان', 31.9454, 35.9284, 3),
+];
 
 class PrayerTimesScreen extends StatefulWidget {
   const PrayerTimesScreen({super.key});
@@ -11,53 +26,16 @@ class PrayerTimesScreen extends StatefulWidget {
 }
 
 class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
-  double _lat = 30.0444; // القاهرة افتراضيًا
-  double _lng = 31.2357;
-  double _tz = 2;
+  CityOption _city = kCities.first;
   CalcMethod _method = CalcMethod.egyptian;
-  bool _loadingLocation = false;
-  String? _locationError;
-
-  Future<void> _useMyLocation() async {
-    setState(() {
-      _loadingLocation = true;
-      _locationError = null;
-    });
-    try {
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        setState(() {
-          _locationError = 'تم رفض إذن الموقع، سيتم استخدام موقع القاهرة الافتراضي.';
-          _loadingLocation = false;
-        });
-        return;
-      }
-      final pos = await Geolocator.getCurrentPosition();
-      setState(() {
-        _lat = pos.latitude;
-        _lng = pos.longitude;
-        _tz = DateTime.now().timeZoneOffset.inHours.toDouble();
-        _loadingLocation = false;
-      });
-    } catch (e) {
-      setState(() {
-        _locationError = 'تعذّر تحديد الموقع، سيتم استخدام موقع القاهرة الافتراضي.';
-        _loadingLocation = false;
-      });
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
     final times = PrayerService.calculate(
       date: DateTime.now(),
-      latitude: _lat,
-      longitude: _lng,
-      timezoneOffsetHours: _tz,
+      latitude: _city.lat,
+      longitude: _city.lng,
+      timezoneOffsetHours: _city.tz,
       method: _method,
     );
     final map = times.asMap();
@@ -77,37 +55,27 @@ class _PrayerTimesScreenState extends State<PrayerTimesScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButton<CalcMethod>(
-                            value: _method,
-                            isExpanded: true,
-                            dropdownColor: AppColors.navyMid,
-                            underline: const SizedBox(),
-                            items: kCalcParams.entries
-                                .map((e) => DropdownMenuItem(
-                                      value: e.key,
-                                      child: Text(e.value.name),
-                                    ))
-                                .toList(),
-                            onChanged: (v) => setState(() => _method = v!),
-                          ),
-                        ),
-                        IconButton(
-                          icon: _loadingLocation
-                              ? const SizedBox(
-                                  width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                              : const Icon(Icons.my_location),
-                          onPressed: _loadingLocation ? null : _useMyLocation,
-                        ),
-                      ],
+                    DropdownButton<CityOption>(
+                      value: _city,
+                      isExpanded: true,
+                      dropdownColor: AppColors.navyMid,
+                      underline: const SizedBox(),
+                      items: kCities
+                          .map((c) => DropdownMenuItem(value: c, child: Text('المدينة: ${c.name}')))
+                          .toList(),
+                      onChanged: (v) => setState(() => _city = v!),
                     ),
-                    if (_locationError != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Text(_locationError!, style: const TextStyle(color: Colors.orangeAccent, fontSize: 12)),
-                      ),
+                    const SizedBox(height: 8),
+                    DropdownButton<CalcMethod>(
+                      value: _method,
+                      isExpanded: true,
+                      dropdownColor: AppColors.navyMid,
+                      underline: const SizedBox(),
+                      items: kCalcParams.entries
+                          .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value.name)))
+                          .toList(),
+                      onChanged: (v) => setState(() => _method = v!),
+                    ),
                   ],
                 ),
               ),
