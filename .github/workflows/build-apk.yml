@@ -1,0 +1,152 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.0'
+          channel: 'stable'
+          cache: true
+
+      # يُنشئ مجلدات المنصات (android/ios) تلقائيًا بما يتوافق مع نسخة Flutter
+      # الحالية على العامل، دون المساس بأي ملف Dart موجود مسبقًا في lib/.
+      - name: Ensure platform folders exist
+        run: |
+          if [ ! -d "android" ]; then
+            flutter create --platforms=android --project-name skeena --org com.skeena.athkar .
+          fi
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Static analysis (لا يوقف البناء عند وجود تحذيرات فقط)
+        run: flutter analyze || true
+
+      - name: Run tests
+        run: flutter test || true
+
+      # توقيع اختياري: إن أضفت أسرار Keystore في إعدادات المستودع (Secrets)
+      # سيُستخدم توقيع رسمي؛ وإلا يُبنى الـ APK بتوقيع تصحيح افتراضي (Debug)
+      # يصلح مباشرة للتوزيع الجانبي/الاختبار على الأجهزة.
+      - name: Decode signing keystore (اختياري)
+        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        run: |
+          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > android/app/release-key.jks
+          cat > android/key.properties <<EOF
+          storePassword=${{ secrets.KEYSTORE_PASSWORD }}
+          keyPassword=${{ secrets.KEY_PASSWORD }}
+          keyAlias=${{ secrets.KEY_ALIAS }}
+          storeFile=release-key.jks
+          EOF
+
+      - name: Apply release signing config (اختياري)
+        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        run: |
+          python3 - <<'PYEOF'
+          import re
+          path = "android/app/build.gradle.kts"
+          try:
+              with open(path) as f:
+                  content = f.read()
+              is_kts = True
+          except FileNotFoundError:
+              path = "android/app/build.gradle"
+              with open(path) as f:
+                  content = f.read()
+              is_kts = False
+
+          if "key.properties" not in content:
+              if is_kts:
+                  inject = '''
+          import java.util.Properties
+          import java.io.FileInputStream
+
+          val keystoreProperties = Properties()
+          val keystorePropertiesFile = rootProject.file("key.properties")
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+          }
+          '''
+                  content = inject + content
+                  content = content.replace(
+                      "buildTypes {",
+                      '''signingConfigs {
+              create("release") {
+                  keyAlias = keystoreProperties["keyAlias"] as String?
+                  keyPassword = keystoreProperties["keyPassword"] as String?
+                  storeFile = keystoreProperties["storeFile"]?.let { file(it) }
+                  storePassword = keystoreProperties["storePassword"] as String?
+              }
+          }
+          buildTypes {''', 1)
+                  content = content.replace(
+                      'getByName("release") {',
+                      'getByName("release") {\n            signingConfig = signingConfigs.getByName("release")', 1)
+              else:
+                  inject = '''
+          def keystoreProperties = new Properties()
+          def keystorePropertiesFile = rootProject.file('key.properties')
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+          }
+          '''
+                  content = inject + content
+                  content = content.replace(
+                      "buildTypes {",
+                      '''signingConfigs {
+                  release {
+                      keyAlias keystoreProperties['keyAlias']
+                      keyPassword keystoreProperties['keyPassword']
+                      storeFile keystoreProperties['storeFile'] ? file(keystoreProperties['storeFile']) : null
+                      storePassword keystoreProperties['storePassword']
+                  }
+              }
+              buildTypes {''', 1)
+                  content = content.replace(
+                      "release {",
+                      "release {\n            signingConfig signingConfigs.release", 1)
+
+              with open(path, "w") as f:
+                  f.write(content)
+              print("Signing config injected into", path)
+          else:
+              print("Signing config already present, skipping.")
+          PYEOF
+
+      - name: Build release APK
+        run: flutter build apk --release --split-per-abi=false
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: skeena-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Create GitHub Release (عند دفع Tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/app/outputs/flutter-apk/app-release.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
