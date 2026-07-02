@@ -29,8 +29,6 @@ jobs:
           channel: 'stable'
           cache: true
 
-      # يُنشئ مجلدات المنصات (android/ios) تلقائيًا بما يتوافق مع نسخة Flutter
-      # الحالية على العامل، دون المساس بأي ملف Dart موجود مسبقًا في lib/.
       - name: Ensure platform folders exist
         run: |
           if [ ! -d "android" ]; then
@@ -40,29 +38,38 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Static analysis (لا يوقف البناء عند وجود تحذيرات فقط)
+      - name: Static analysis
         run: flutter analyze || true
 
       - name: Run tests
         run: flutter test || true
 
-      # توقيع اختياري: إن أضفت أسرار Keystore في إعدادات المستودع (Secrets)
-      # سيُستخدم توقيع رسمي؛ وإلا يُبنى الـ APK بتوقيع تصحيح افتراضي (Debug)
-      # يصلح مباشرة للتوزيع الجانبي/الاختبار على الأجهزة.
       - name: Decode signing keystore (اختياري)
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > android/app/release-key.jks
-          cat > android/key.properties <<EOF
-          storePassword=${{ secrets.KEYSTORE_PASSWORD }}
-          keyPassword=${{ secrets.KEY_PASSWORD }}
-          keyAlias=${{ secrets.KEY_ALIAS }}
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > android/app/release-key.jks
+            cat > android/key.properties <<EOF
+          storePassword=$KEYSTORE_PASSWORD
+          keyPassword=$KEY_PASSWORD
+          keyAlias=$KEY_ALIAS
           storeFile=release-key.jks
           EOF
+            echo "Keystore decoded."
+          else
+            echo "لا يوجد Keystore، سيُستخدم توقيع Debug الافتراضي."
+          fi
 
       - name: Apply release signing config (اختياري)
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
         run: |
+          if [ ! -f android/key.properties ]; then
+            echo "تخطي تخصيص التوقيع."
+            exit 0
+          fi
           python3 - <<'PYEOF'
           import re
           path = "android/app/build.gradle.kts"
